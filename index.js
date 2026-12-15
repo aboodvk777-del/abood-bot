@@ -18,6 +18,7 @@ const TOKEN = process.env.TOKEN;
 const WELCOME_CHANNEL_ID = '1582301615866777732';
 const RULES_CHANNEL_ID = '1582301150139645982';
 const RANK_CHANNEL_ID = '1582339468109680853';
+const COMMANDS_CHANNEL_ID = '1582301429580693595';
 
 // ربط كل مستوى بآيدي الرتبة الخاصة فيه
 const LEVEL_ROLES = {
@@ -220,6 +221,13 @@ function buildTopEmbed(guild, guildLevels) {
     .setTimestamp();
 }
 
+function isAllowedInCommandsChannel(message) {
+  if (!COMMANDS_CHANNEL_ID) {
+    return true;
+  }
+  return message.channel.id === COMMANDS_CHANNEL_ID;
+}
+
 const THUMBNAIL_URL = '';
 const BANNER_URL = 'https://i.imgur.com/0J2KZkQ.gif';
 
@@ -357,17 +365,19 @@ client.on('guildMemberAdd', async (member) => {
 client.on('messageCreate', async (message) => {
   if (message.author.bot || !message.guild) return;
 
-  if (message.content === '!ping') {
+  const content = message.content.trim().toLowerCase();
+
+  if (content === '!ping') {
     await message.reply('شغال 100% يا وحش! ⚡');
     return;
   }
 
-  if (message.content === '!hi') {
+  if (content === '!hi') {
     await message.reply(`أهلاً ${message.author.username} 👋`);
     return;
   }
 
-  if (message.content === '!rules') {
+  if (content === '!rules') {
     await message.channel.send({ embeds: [buildRulesEmbed()] });
     return;
   }
@@ -377,7 +387,8 @@ client.on('messageCreate', async (message) => {
   const userId = message.author.id;
   const userInfo = ensureUserRecord(levelsData, guildId, userId);
 
-  if (message.content === '!rank') {
+  if (content === '!rank') {
+    if (!isAllowedInCommandsChannel(message)) return;
     const nextLevelXp = getXpForLevel(userInfo.level + 1);
     await message.reply(
       `المستوى: **${userInfo.level}** | الإجمالي: **${userInfo.xp} / ${nextLevelXp} XP** (كتابة: ${userInfo.textXp} | صوت: ${userInfo.voiceXp})`
@@ -385,7 +396,8 @@ client.on('messageCreate', async (message) => {
     return;
   }
 
-  if (message.content === '!top') {
+  if (content === '!top') {
+    if (!isAllowedInCommandsChannel(message)) return;
     await message.channel.send({ embeds: [buildTopEmbed(message.guild, levelsData[guildId])] });
     return;
   }
