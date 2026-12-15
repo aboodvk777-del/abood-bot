@@ -202,7 +202,7 @@ function buildTopEmbed(guild, guildLevels) {
       : 'لا يوجد تفاعل صوتي بعد.';
 
   return new EmbedBuilder()
-    .setColor('#c88a4b')
+    .setColor('#9b00ff')
     .setTitle('📋 لائحة متصدرين نقاط السيرفر')
     .addFields(
       {
