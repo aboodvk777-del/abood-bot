@@ -31,7 +31,7 @@ const RULES_TEXT = [
 
 function buildRulesEmbed() {
   const embed = new EmbedBuilder()
-    .setColor('#ff0000')
+    .setColor('#8c5828')
     .setTitle('قوانين السيرفر - اقرأها قبل التفاعل')
     .setDescription(RULES_TEXT);
 
