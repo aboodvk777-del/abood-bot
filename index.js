@@ -29,13 +29,11 @@ const RULES_TEXT = [
   'وجودك معنا يعني التزامك بهذه القوانين.\nاستمتع، تفاعل، وخلي الجو لطيف للجميع.',
 ].join('\n\n');
 
-function buildRulesEmbed(guildName) {
+function buildRulesEmbed() {
   const embed = new EmbedBuilder()
     .setColor('#ff0000')
     .setTitle('قوانين السيرفر - اقرأها قبل التفاعل')
-    .setDescription(RULES_TEXT)
-    .setFooter({ text: guildName })
-    .setTimestamp();
+    .setDescription(RULES_TEXT);
 
   if (THUMBNAIL_URL) embed.setThumbnail(THUMBNAIL_URL);
   if (BANNER_URL) embed.setImage(BANNER_URL);
@@ -52,7 +50,7 @@ client.once('clientReady', async () => {
       if (channel && channel.isTextBased()) {
         const messages = await channel.messages.fetch({ limit: 5 });
         if (messages.size === 0) {
-          await channel.send({ embeds: [buildRulesEmbed(channel.guild.name)] });
+          await channel.send({ embeds: [buildRulesEmbed()] });
         }
       }
     } catch (err) {
@@ -94,7 +92,7 @@ client.on('messageCreate', async (message) => {
   } else if (message.content === '!hi') {
     await message.reply(`أهلاً ${message.author.username} 👋`);
   } else if (message.content === '!rules') {
-    await message.channel.send({ embeds: [buildRulesEmbed(message.guild.name)] });
+    await message.channel.send({ embeds: [buildRulesEmbed()] });
   }
 });
 
