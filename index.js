@@ -8,6 +8,7 @@ const client = new Client({
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildVoiceStates,
   ],
 });
 
@@ -32,9 +33,11 @@ const LEVEL_ROLES = {
 };
 
 const XP_PER_MESSAGE = 15;
-const COOLDOWN_MS = 30 * 1000; // 30 ثانية بين كل كسب نقاط
+const VOICE_XP_PER_MINUTE = 10;
+const COOLDOWN_MS = 30 * 1000; // 30 ثانية بين كل كسب نقاط كتابية
 const DATA_FILE = path.join(__dirname, 'levels.json');
 const cooldowns = new Map();
+const voiceSessions = new Map(); // key: `${guildId}:${userId}` -> { guildId, userId, joinedAt, channelId }
 
 function loadLevels() {
   try {
@@ -49,6 +52,22 @@ function loadLevels() {
 
 function saveLevels(data) {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
+}
+
+function ensureUserRecord(levelsData, guildId, userId) {
+  levelsData[guildId] ??= {};
+  levelsData[guildId][userId] ??= {
+    xp: 0,
+    textXp: 0,
+    voiceXp: 0,
+    level: 1,
+  };
+  const record = levelsData[guildId][userId];
+  record.textXp ??= record.xp || 0;
+  record.voiceXp ??= 0;
+  record.xp = record.textXp + record.voiceXp;
+  record.level ??= getLevelFromXp(record.xp);
+  return record;
 }
 
 // تدرج معقول: سهل حتى لفل 10، ثم أصعب تدريجياً دون تعجيز
@@ -92,6 +111,113 @@ async function assignMilestoneRoles(member, newLevel) {
       }
     }
   }
+}
+
+async function handleLevelUpNotifications(guild, user, member, oldLevel, newLevel) {
+  if (newLevel <= oldLevel) return;
+
+  if (member) {
+    await assignMilestoneRoles(member, newLevel);
+  }
+
+  const targetChannel = RANK_CHANNEL_ID
+    ? guild.channels.cache.get(RANK_CHANNEL_ID)
+    : null;
+
+  if (targetChannel && targetChannel.isTextBased()) {
+    const milestoneNote = newLevel === 1 || newLevel % 5 === 0 ? ' وحصلت على رتبة جديدة!' : '';
+    await targetChannel.send(
+      `🎉 ${user}، زدت لفل ووصلت إلى **المستوى ${newLevel}**${milestoneNote}`
+    );
+  }
+}
+
+function flushVoiceSessionXp(key, now = Date.now()) {
+  const session = voiceSessions.get(key);
+  if (!session) return;
+
+  const elapsedMinutes = Math.floor((now - session.joinedAt) / 60000);
+  if (elapsedMinutes <= 0) return;
+
+  session.joinedAt += elapsedMinutes * 60000;
+  const gainedVoiceXp = elapsedMinutes * VOICE_XP_PER_MINUTE;
+
+  const levelsData = loadLevels();
+  const record = ensureUserRecord(levelsData, session.guildId, session.userId);
+  const oldLevel = record.level;
+
+  record.voiceXp += gainedVoiceXp;
+  record.xp = record.textXp + record.voiceXp;
+  const newLevel = getLevelFromXp(record.xp);
+  record.level = newLevel;
+
+  saveLevels(levelsData);
+
+  if (newLevel > oldLevel) {
+    const guild = client.guilds.cache.get(session.guildId);
+    if (guild) {
+      const member = guild.members.cache.get(session.userId);
+      const user = member?.user;
+      if (user) {
+        handleLevelUpNotifications(guild, user, member, oldLevel, newLevel).catch((err) =>
+          console.error('خطأ في إشعار لفل الصوت:', err)
+        );
+      }
+    }
+  }
+}
+
+function buildTopEmbed(guild, guildLevels) {
+  const entries = Object.entries(guildLevels || {}).map(([userId, info]) => {
+    const textXp = info.textXp ?? info.xp ?? 0;
+    const voiceXp = info.voiceXp ?? 0;
+    return {
+      userId,
+      textXp,
+      voiceXp,
+      totalXp: info.xp ?? textXp + voiceXp,
+    };
+  });
+
+  const topText = [...entries]
+    .sort((a, b) => b.textXp - a.textXp)
+    .slice(0, 5);
+
+  const topVoice = [...entries]
+    .sort((a, b) => b.voiceXp - a.voiceXp)
+    .slice(0, 5);
+
+  const textLines =
+    topText.length > 0
+      ? topText
+          .map((item, idx) => `**#${idx + 1} |** <@${item.userId}> — **${item.textXp} XP**`)
+          .join('\n')
+      : 'لا يوجد تفاعل كتابي بعد.';
+
+  const voiceLines =
+    topVoice.length > 0
+      ? topVoice
+          .map((item, idx) => `**#${idx + 1} |** <@${item.userId}> — **${item.voiceXp} XP**`)
+          .join('\n')
+      : 'لا يوجد تفاعل صوتي بعد.';
+
+  return new EmbedBuilder()
+    .setColor('#c88a4b')
+    .setTitle('📋 لائحة متصدرين نقاط السيرفر')
+    .addFields(
+      {
+        name: '💬 أعلى 5 كتابياً',
+        value: textLines,
+        inline: true,
+      },
+      {
+        name: '🎙️ أعلى 5 صوتياً',
+        value: voiceLines,
+        inline: true,
+      }
+    )
+    .setFooter({ text: guild.name })
+    .setTimestamp();
 }
 
 const THUMBNAIL_URL = '';
@@ -148,6 +274,13 @@ function buildRulesEmbed() {
 client.once('clientReady', async () => {
   console.log(`Logged in as ${client.user.tag}!`);
 
+  setInterval(() => {
+    const now = Date.now();
+    for (const key of voiceSessions.keys()) {
+      flushVoiceSessionXp(key, now);
+    }
+  }, 60 * 1000);
+
   if (RULES_CHANNEL_ID) {
     try {
       const channel = await client.channels.fetch(RULES_CHANNEL_ID);
@@ -160,6 +293,39 @@ client.once('clientReady', async () => {
     } catch (err) {
       console.error('خطأ في إرسال القوانين تلقائياً:', err);
     }
+  }
+});
+
+client.on('voiceStateUpdate', (oldState, newState) => {
+  const member = newState.member || oldState.member;
+  if (!member || member.user.bot) return;
+
+  const guildId = member.guild.id;
+  const userId = member.id;
+  const key = `${guildId}:${userId}`;
+  const now = Date.now();
+
+  const wasEligible = Boolean(oldState.channelId) && !oldState.selfMute && !oldState.selfDeaf;
+  const isEligible = Boolean(newState.channelId) && !newState.selfMute && !newState.selfDeaf;
+
+  if (wasEligible && !isEligible) {
+    flushVoiceSessionXp(key, now);
+    voiceSessions.delete(key);
+  } else if (!wasEligible && isEligible) {
+    voiceSessions.set(key, {
+      guildId,
+      userId,
+      channelId: newState.channelId,
+      joinedAt: now,
+    });
+  } else if (wasEligible && isEligible && oldState.channelId !== newState.channelId) {
+    flushVoiceSessionXp(key, now);
+    voiceSessions.set(key, {
+      guildId,
+      userId,
+      channelId: newState.channelId,
+      joinedAt: now,
+    });
   }
 });
 
@@ -209,16 +375,18 @@ client.on('messageCreate', async (message) => {
   const levelsData = loadLevels();
   const guildId = message.guild.id;
   const userId = message.author.id;
-
-  levelsData[guildId] ??= {};
-  levelsData[guildId][userId] ??= { xp: 0, level: 1 };
+  const userInfo = ensureUserRecord(levelsData, guildId, userId);
 
   if (message.content === '!rank') {
-    const userInfo = levelsData[guildId][userId];
     const nextLevelXp = getXpForLevel(userInfo.level + 1);
     await message.reply(
-      `المستوى: **${userInfo.level}** | النقاط: **${userInfo.xp} / ${nextLevelXp} XP**`
+      `المستوى: **${userInfo.level}** | الإجمالي: **${userInfo.xp} / ${nextLevelXp} XP** (كتابة: ${userInfo.textXp} | صوت: ${userInfo.voiceXp})`
     );
+    return;
+  }
+
+  if (message.content === '!top') {
+    await message.channel.send({ embeds: [buildTopEmbed(message.guild, levelsData[guildId])] });
     return;
   }
 
@@ -229,29 +397,16 @@ client.on('messageCreate', async (message) => {
   if (now - lastGain >= COOLDOWN_MS) {
     cooldowns.set(cooldownKey, now);
 
-    const userInfo = levelsData[guildId][userId];
     const oldLevel = userInfo.level;
-    userInfo.xp += XP_PER_MESSAGE;
+    userInfo.textXp += XP_PER_MESSAGE;
+    userInfo.xp = userInfo.textXp + userInfo.voiceXp;
     const newLevel = getLevelFromXp(userInfo.xp);
     userInfo.level = newLevel;
 
     saveLevels(levelsData);
 
     if (newLevel > oldLevel) {
-      if (message.member) {
-        await assignMilestoneRoles(message.member, newLevel);
-      }
-
-      const targetChannel = RANK_CHANNEL_ID
-        ? message.guild.channels.cache.get(RANK_CHANNEL_ID)
-        : message.channel;
-
-      if (targetChannel && targetChannel.isTextBased()) {
-        const milestoneNote = (newLevel === 1 || newLevel % 5 === 0) ? ' وحصلت على رتبة جديدة!' : '';
-        await targetChannel.send(
-          `🎉 ${message.author}، زدت لفل ووصلت إلى **المستوى ${newLevel}**${milestoneNote}`
-        );
-      }
+      await handleLevelUpNotifications(message.guild, message.author, message.member, oldLevel, newLevel);
     }
   }
 });
