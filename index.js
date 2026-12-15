@@ -28,8 +28,8 @@ function buildRulesEmbed(guildName) {
     .setColor('#9b59b6')
     .setTitle(`قوانين سيرفر ${guildName}`)
     .setDescription(RULES_TEXT)
-    .setFooter({ text: 'الالتزام بالقوانين يحافظ على جو السيرفر للجميع' })
-    .setTimestamp();
+    .setFooter({ text: 'Enjoy' })
+    
 }
 
 client.once('clientReady', async () => {
