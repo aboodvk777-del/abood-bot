@@ -11,13 +11,12 @@ const client = new Client({
 
 const TOKEN = process.env.TOKEN;
 
-// ====== إعدادات القنوات والرسائل ======
+// ====== إعدادات القنوات والصور ======
 const WELCOME_CHANNEL_ID = '1582301615866777732';
 const RULES_CHANNEL_ID = '1582301150139645982';
 
-// حط روابط الصور هنا إذا حاب تضيفها (أو اتركها فاضية '')
 const THUMBNAIL_URL = '';
-const BANNER_URL = '';
+const BANNER_URL = 'https://i.imgur.com/0J2KZkQ.gif';
 
 const RULES_TEXT = [
   '**1. الاحترام والتعامل**\nالكلام باحترام أساس وجودك هنا.\nأي إساءة، تقليل، أو استفزاز لأي شخص غير مقبول.',
@@ -36,7 +35,7 @@ function buildRulesEmbed(guildName) {
     .setTitle('قوانين السيرفر - اقرأها قبل التفاعل')
     .setDescription(RULES_TEXT)
     .setFooter({ text: guildName })
-    
+    .setTimestamp();
 
   if (THUMBNAIL_URL) embed.setThumbnail(THUMBNAIL_URL);
   if (BANNER_URL) embed.setImage(BANNER_URL);
